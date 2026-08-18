@@ -1,0 +1,71 @@
+name: Build Termux aarch64 wheel
+
+on:
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: "Packages"
+        required: true
+  push:
+    branches:
+      - main
+    paths:
+      - "requirements.txt"
+
+jobs:
+  build-wheel:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Build wheel
+        env:
+          ANDROID_API_LEVEL: "35"
+        run: |
+          mkdir -p ${{ github.workspace }}/wheels
+          chmod 777 ${{ github.workspace }}/wheels
+
+          docker run --rm \
+            --platform=linux/arm64 \
+            -e ANDROID_API_LEVEL \
+            -v ${{ github.workspace }}:/workspace \
+            -v ${{ github.workspace }}/wheels:/output \
+            -w /output \
+            termux/termux-docker:aarch64 \
+            sh -c '
+              set -e
+
+              echo "=== DEBUG: env at container start ==="
+              echo "ANDROID_API_LEVEL=$ANDROID_API_LEVEL"
+
+              pkg update -y && pkg upgrade -y
+              pkg install -y build-essential python clang libandroid-stub pkg-config apt-file golang rust binutils ninja python-numpy
+              apt-file update
+
+              cd /output
+              pip install --upgrade pip wheel
+
+              curl -fLO https://github.com/FarizzDev/autopip/releases/download/v0.6.3/autopip-0.6.3-android-arm64.tar.gz
+              ls -la autopip-0.6.3-android-arm64.tar.gz
+              tar -xzf autopip-0.6.3-android-arm64.tar.gz
+              chmod +x autopip
+
+              export ANDROID_API_LEVEL="${ANDROID_API_LEVEL:-35}"
+              echo "=== DEBUG: env right before build loop ==="
+              env | grep -i android || echo "ANDROID_API_LEVEL not in env!"
+
+              for pkg in ${{ github.event.inputs.packages }}; do
+                echo "=== Building $pkg ==="
+                ANDROID_API_LEVEL="$ANDROID_API_LEVEL" ./autopip wheel "$pkg"
+              done
+            '
+
+      - name: Upload wheels to artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: termux-aarch64-wheels
+          path: wheels/*.whl
+          if-no-files-found: error
