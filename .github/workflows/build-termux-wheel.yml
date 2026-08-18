@@ -1,0 +1,64 @@
+name: Build Termux aarch64 wheel
+
+on:
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: "Packages"
+        required: true
+  push:
+    branches:
+      - main
+    paths:
+      - "requirements.txt"
+
+jobs:
+  build-wheel:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Download CLI
+        run: |
+          wget https://github.com/FarizzDev/autopip/releases/download/v0.6.3/autopip-0.6.3-android-arm64.tar.gz
+          tar -xzf autopip-0.6.3-android-arm64.tar.gz
+          chmod +x autopip
+
+      - name: Build wheel
+        run: |
+          mkdir -p ${{ github.workspace }}/wheels
+          docker run --rm \
+            --platform=linux/arm64 \
+            -v ${{ github.workspace }}:/workspace \
+            -v ${{ github.workspace }}/wheels:/output \
+            -w /output \
+            termux/termux-docker:aarch64 \
+            sh -c "
+              set -e
+              pkg update -y
+              pkg install -y build-essential python clang libandroid-stub pkg-config apt-file golang rust binutils
+              apt-file update
+
+              cd /output
+
+              pip install --upgrade pip wheel
+
+              wget https://github.com/FarizzDev/autopip/releases/download/v0.6.3/autopip-0.6.3-android-arm64.tar.gz
+              tar -xzf autopip-0.6.3-android-arm64.tar.gz
+              chmod +x autopip
+
+              for pkg in ${{ github.event.inputs.packages }}; do
+                echo \"=== Building \$pkg ===\"
+                ./autopip wheel \"\$pkg\"
+              done
+            "
+
+      - name: Upload wheels to artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: termux-aarch64-wheels
+          path: wheels/*.whl
+          if-no-files-found: error
